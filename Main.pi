@@ -1,0 +1,49 @@
+import os
+from telegram import Update
+from telegram.ext import ApplicationBuilder, ContextTypes, CommandHandler, MessageHandler, filters
+from twilio.rest import Client
+
+TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN")
+TWILIO_SID = os.getenv("TWILIO_ACCOUNT_SID")
+TWILIO_AUTH_TOKEN = os.getenv("TWILIO_AUTH_TOKEN")
+TWILIO_FROM_NUMBER = os.getenv("TWILIO_PHONE_NUMBER")
+TARGET_PHONE_NUMBER = os.getenv("TARGET_PHONE_NUMBER")
+
+twilio_client = Client(TWILIO_SID, TWILIO_AUTH_TOKEN) if (TWILIO_SID and TWILIO_AUTH_TOKEN) else None
+
+
+def send_sms(body: str) -> str:
+    if not twilio_client or not TWILIO_FROM_NUMBER or not TARGET_PHONE_NUMBER:
+        return "Twilio credentials or phone numbers are not configured."
+    message = twilio_client.messages.create(
+        body=body,
+        from_=TWILIO_FROM_NUMBER,
+        to=TARGET_PHONE_NUMBER,
+    )
+    return f"SMS sent (SID: {message.sid})"
+
+
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text("Bot is ready. Send any message to forward it as SMS.")
+
+
+async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not update.message or not update.message.text:
+        return
+    user_text = update.message.text
+    sender = update.message.from_user.username or update.message.from_user.first_name or "User"
+    sms_body = f"From {sender}: {user_text}"
+    try:
+        result = send_sms(sms_body)
+        await update.message.reply_text(result)
+    except Exception as e:
+        await update.message.reply_text(f"Error sending SMS: {e}")
+
+
+if __name__ == "__main__":
+    if not TELEGRAM_TOKEN:
+        raise ValueError("TELEGRAM_TOKEN environment variable is missing.")
+    app = ApplicationBuilder().token(TELEGRAM_TOKEN).build()
+    app.add_handler(CommandHandler("start", start))
+    app.add_handler(MessageHandler(filters.TEXT & (~filters.COMMAND), handle_message))
+    app.run_polling()
