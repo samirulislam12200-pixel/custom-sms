@@ -1,0 +1,4 @@
+python-telegram-bot==21.6
+twilio==9.3.7
+flask
+gunicorn
