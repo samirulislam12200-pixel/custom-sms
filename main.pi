@@ -1,0 +1,77 @@
+import os
+import threading
+from flask import Flask
+from telegram import Update
+from telegram.ext import ApplicationBuilder, CommandHandler, ContextTypes, MessageHandler, filters
+from twilio.rest import Client
+
+TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN")
+TWILIO_SID = os.getenv("TWILIO_ACCOUNT_SID")
+TWILIO_AUTH_TOKEN = os.getenv("TWILIO_AUTH_TOKEN")
+TWILIO_FROM_NUMBER = os.getenv("TWILIO_PHONE_NUMBER")
+TARGET_PHONE_NUMBER = os.getenv("TARGET_PHONE_NUMBER")
+
+twilio_client = Client(TWILIO_SID, TWILIO_AUTH_TOKEN) if (TWILIO_SID and TWILIO_AUTH_TOKEN) else None
+
+# Render Web Service-এর জন্য Flask app (Gunicorn এটি চালাবে)
+app = Flask(__name__)
+
+
+@app.route("/")
+def health_check():
+    return "Bot is running", 200
+
+
+def send_sms(body: str) -> str:
+    if not twilio_client or not TWILIO_FROM_NUMBER or not TARGET_PHONE_NUMBER:
+        return "Twilio credentials or phone numbers are not configured."
+    message = twilio_client.messages.create(
+        body=body,
+        from_=TWILIO_FROM_NUMBER,
+        to=TARGET_PHONE_NUMBER,
+    )
+    return f"SMS sent (SID: {message.sid})"
+
+
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.message:
+        await update.message.reply_text("Bot is ready. Send any message to forward it as SMS.")
+
+
+async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not update.message or not update.message.text:
+        return
+    user_text = update.message.text
+    sender = (
+        update.message.from_user.username
+        or update.message.from_user.first_name
+        or "User"
+    ) if update.message.from_user else "User"
+    sms_body = f"From {sender}: {user_text}"
+    try:
+        result = send_sms(sms_body)
+        await update.message.reply_text(result)
+    except Exception as e:
+        await update.message.reply_text(f"Error sending SMS: {e}")
+
+
+def run_telegram_bot():
+    if not TELEGRAM_TOKEN:
+        print("Error: TELEGRAM_TOKEN environment variable is missing.")
+        return
+
+    bot_app = ApplicationBuilder().token(TELEGRAM_TOKEN).build()
+    bot_app.add_handler(CommandHandler("start", start))
+    bot_app.add_handler(MessageHandler(filters.TEXT & (~filters.COMMAND), handle_message))
+    bot_app.run_polling(stop_signals=None)
+
+
+# Gunicorn import করলে ব্যাকগ্রাউন্ড থ্রেডে বট চালু হবে
+if TELEGRAM_TOKEN:
+    bot_thread = threading.Thread(target=run_telegram_bot, daemon=True)
+    bot_thread.start()
+
+
+if __name__ == "__main__":
+    port = int(os.getenv("PORT", 10000))
+    app.run(host="0.0.0.0", port=port)
